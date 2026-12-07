@@ -1,18 +1,99 @@
 source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1
 
-Matthew (2016): 12,829 Chatham applications
-Irma (2017): 22,763 Chatham applications
-Debby (2024): 3,866 Chatham applications
-Helene (2024): 34,184 Chatham applications
+CONTEXT HANDOFF: NAIP impervious change project (CEAR Hub, Georgia Tech) - as of Nov 9, 2026
 
-Fields available: ['accessFunctionalNeeds', 'applicantAge', 'appliedDate', 'autoDamage', 'censusGeoid', 'censusYear', 'county', 'currentLocation', 'damagedCity', 'damagedStateAbbreviation', 'damagedZipCode', 'declarationDate', 'destroyed', 'disasterNumber', 'emergencyNeeds', 'fipAmount', 'fips', 'floodDamage', 'floodDamageAmount', 'floodInsurance', 'foodNeed', 'foundationDamage', 'foundationDamageAmount', 'grossIncome', 'haAmount', 'haEligible', 'haMax', 'haReferral', 'haStatus', 'habitabilityRepairsRequired', 'highWaterLocation', 'homeDamage', 'homeOwnersInsurance', 'householdComposition', 'id', 'ihpAmount', 'ihpEligible', 'ihpMax', 'ihpReferral', 'incidentTypeCode', 'ineligibleInsurance', 'ineligibleReason', 'inspnIssued', 'inspnReturned', 'insufficientDamage', 'lastRefresh', 'occupants19to64', 'occupants2to5', 'occupants65andOver', 'occupants6to18', 'occupantsUnderTwo', 'onaAmount', 'onaDentalAssistAmount', 'onaDentalAssistEligible', 'onaEligible', 'onaFuneralAssistAmount', 'onaFuneralAssistEligible', 'onaMax', 'onaMedicalAssistAmount', 'onaMedicalAssistEligible', 'onaMovingAssistAmount', 'onaMovingAssistEligible', 'onaOtherAssistAmount', 'onaOtherAssistEligible', 'onaReferral', 'ownRent', 'personalPropertyAmount', 'personalPropertyEligible', 'ppfvl', 'primaryResidence', 'registrationMethod', 'rentalAssistanceAmount', 'rentalAssistanceEligible', 'rentalAssistanceEndDate', 'rentalResourceCity', 'rentalResourceStateAbbrev', 'rentalResourceZipCode', 'renterDamageLevel', 'repairAmount', 'repairAssistanceEligible', 'replacementAmount', 'replacementAssistanceEligible', 'reportedDamage', 'residenceType', 'roofDamage', 'roofDamageAmount', 'rpfvl', 'sbaApproved', 'selfAssessmentInformation', 'shelterNeed', 'storm', 'transientAccommodAmount', 'transientAccommodEligible', 'tsaCheckedIn', 'tsaEligible', 'unmetNeedPp', 'unmetNeedRp', 'utilitiesOut', 'verifiedOccupancy', 'verifiedOwnership', 'waterLevel']
+WHO/WHAT
+Georgia Tech M.S. CS (ML) student, semester research project with the CEAR Hub (Russ Clark). Limited ML/GIS experience; new to QGIS. Explain jargon in plain language, be direct about what won't work, keep ideas valid for Savannah / Chatham County, GA.
+Term ends 3rd week of December 2026. No strict deliverable format; plan = final write-up (+ presentation).
 
-=== Flood-damaged homeowners, Chatham County ===
-Empty DataFrame
-Columns: [flooded_owners, insured, uninsured, pct_uninsured]
-Index: []
+PROJECT
+Map impervious surface ADDED 2013-2023 from NAIP aerial imagery in Google Earth Engine, then overlay new impervious on freshwater wetlands (NWI), hydrologic soil groups (SSURGO, A/B = well-draining) and FEMA flood zones. Questions: (1) how much/where impervious grew, (2) how much landed on freshwater wetlands / A-B soils / flood zones, (3) where growth concentrated. Not claimed: pavement caused flooding.
+Study area: WEST CHATHAM GROWTH CORRIDOR (Pooler, Port Wentworth, Garden City, Bloomingdale + land between), ~302 km2.
+2023 is the newest NAIP in Earth Engine (checked). Existing national data: Annual NLCD (30 m, 1985-2023+, fractional impervious) and NOAA C-CAP 1 m (single recent snapshot, not change). Plan: use NLCD as an independent cross-check; neither replaces this project (no 1 m 2013-2023 change map exists).
 
-Top ZIPs by uninsured flooded owners:
-Empty DataFrame
-Columns: [storm, damagedZipCode, flooded_owners, insured, uninsured, pct_uninsured]
-Index: []
+DEFINITIONS (decided)
+- Impervious (class 1, main result) = constructed surfaces: roofs, asphalt, concrete, paved lots/container yards, compacted heavy-use gravel. Matches NLCD.
+- Bare/cleared (class 2, secondary result) = exposed soil, graded land, dirt roads, loose gravel, plowed fields, recently cleared land incl. logging debris, natural/spoil sand. Defined by surface, not cause. Reported separately as "new cleared ground" with caveats (includes timber clear-cuts, farm fields, sand, not only construction; compacted construction soil sheds runoff much like pavement).
+- Vegetation/water (class 0) = forest, shrubs, marsh, lawns, crops, green OR brown/dead grass, open water and ponds.
+- Soils: dual groups (A/D, B/D) are common in coastal GA; plan to report pure A/B separately from A/D, B/D (dual = D unless drained).
+
+SCRIPTS / FILES
+- naip_westchatham_v5_1.js: old 2-class script; produced map v2 and the accuracy sample (SAMPLE mode). Archive only.
+- naip_westchatham_v6_1.js (current): 3-class script. Modes CHECK, EXPORT, VIEW, EVAL, LABEL. Too-close check (training within 30 m of accuracy points, cyan layer, counts by import via 'src'), plain-language CV error rates, white layer = 2013 bare called impervious, orange = 2023 veg/bare called impervious, yellow/magenta = all CV mistakes, USE_RB band (R-B)/(R+B) - keep USE_RB = true. VIEW made light (Nov 9): NAIP photo layers start off (zoom ~15 before turning on), outline from drawn studyArea (the NAIP 2023 mosaic at zoom 12 caused memory errors).
+  * CHECK's "(slow)" layers compute the map live from current training points (zoom 16+); use them to compare against an exported asset before re-exporting. SHOW_DIAGNOSTICS = false skips CV for faster visual checks.
+  * One random forest (100 trees) per year. 2013 model: impervious + pervious + bare13; 2023 model: impervious + pervious + bare23. OOB error is deterministic for the same training data; 5-fold CV fold assignment can shift between runs (EE point order not guaranteed), so CV cells vary by ~1-6 points run to run.
+  * Bands: R, G, B, N, NDVI, NDWI, TEX (std dev of brightness in 5x5 m window on fixed 1 m grid), RB.
+  * New impervious = class 1 in 2023 AND not class 1 in 2013. New bare = class 2 in 2023 AND class 0 in 2013. Shadow (mean RGB < 60 either year) excluded; patches < 50 m2 removed; 1 m grid, EPSG:26917.
+  * Export bands: imp2013, imp2023, shadow, new, newBare, cls2013, cls2023. EE won't overwrite an asset: bump the name (CHANGE_ASSET) for each re-export.
+  * EVAL: exports eval_v3_west.csv and stats_v3_west.csv (new_m2, newbare_m2, stable_false_new_share).
+  * Tidal mask regex: '^P[A-Z]{2}[0-9]*(/([A-Z]{2}[0-9]*|[0-9]+))?[RSTV]' plus codes starting E, M, R1.
+  * Training points outside the study region (incl. inside exclude polygons) are silently dropped by filterBounds(region).
+- accuracy_calc.py: scores v2; --bare counts points with "bare" in notes (not "both") as new.
+- accuracy_v3.py: scores v3/v3b against the SAME labels, reweighted by original v2 strata (Stehman 2014):
+  python3 accuracy_v3.py labels_west.csv key_west.csv stats_west_2013_2023.csv eval_v3_west.csv [--bare]
+  Must use the ORIGINAL v2 stats file (sampling weights). Prints false-red and missed ids.
+- Drawn imports: studyArea, impervious, pervious, bare13, bare23 (FeatureCollection), stable, exclude (dredge disposal area + active mine pit).
+- Assets (projects/cearhub/assets/): naip_change_west_2013_2023_v2, _v3 (Set A model, exported Nov 9, not EVALed), _v3b (Set B model, final - to export/EVAL), accuracy_points_west (325-point sample), nwi_chatham, training_points_backup(_v2.._v5).
+
+ACCURACY SAMPLE (done, labeled)
+Strata from v2 (points): 1 mapped new (100), 2 impervious 2023 not mapped new (49 + 1 unsure), 3 near mapped new 30-60 m (75), 4 everything else (100). Labels: 1 / 0 / U with notes. Labels describe the ground, so reused to score v3 - no relabeling.
+Stats (v2): study 302 km2; s1 27.0, s2 44.7, s3 94.1, s4 112 km2; tidal masked 19.0 km2; shadow 4.7 km2; new inside tidal mask 0.53 km2; stable areas mapped new 0.7%.
+DONE Nov 8: v2 stats CSV re-downloaded unedited; labels_west updated ("bare" added to 103, 106, 154, 311).
+
+V2 RESULTS
+Constructed impervious only: precision 68% (59-77), recall 67% (54-84), mapped 6,672 acres, adjusted ~6,730 acres (95% CI 5,274-8,529). Acreage holds up, but a third of the red is misplaced -> v2 not reliable for overlays.
+Impervious + bare (--bare): precision 83% (76-90), recall 69% (57-84), adjusted ~8,040 acres (6,482-9,889). (Rerun accuracy_calc.py --bare now that notes are fixed; expected ~87%.)
+One stratum-4 point = ~275 acres, so recall range stays wide; report recall as a range.
+
+DIAGNOSIS OF V2 ERRORS
+False red (32 points in stratum 1): bare/cleared ground ~19, brown/dead grass 4, dark in 2013 3, edges/misalignment 3, shadow in 2023 1, unknown 2. ~70% = "bright and not green called impervious".
+Misses: 25, 30, 91 had imp2013 = 1 (2013 model called bare ground impervious); 144, 281, 288, 249 had imp2023 = 0; 149 wrong both years.
+Caveat: test errors guided which training points were added - mention in write-up; never place training points on/near accuracy points.
+
+CHECK HISTORY (5-fold CV on training points; "true -> predicted")
+Early rounds (Nov 8): v6 no RB: 2013 bare->imp 26/38, bare->bare 11/38; 2023 bare->imp 10/61, bare->bare 46/61. v6.1 + RB + ~60 bare13: 2013 bare->bare 75/98, bare->imp 21/98, imp->bare 21/383; 2023 bare->bare 75/95, bare->imp 12/95.
+
+WRITE-UP: REPORT SET B ONLY (user decision Nov 9; Set A dropped because A vs B differences were within CV run-to-run noise). In methods, one sentence: training points were added in rounds after inspecting errors, incl. bare ground in partial shade, which visually reduced false impervious on shaded soil. Main comparison in the write-up = v2 vs final map on the 325 labeled points; CV is supporting detail.
+SET A (reference only, not reported - e.g. if advisor asks whether shade points helped): standard training (before shaded-bare points) - model of asset _v3 (one CV run)
+Training: 2013 = 309 veg / 391 imp / 108 bare; 2023 = 309 / 391 / 102. OOB: 2013 0.0668; 2023 0.0574
+2013 (overall 763/808 = 94.4%)
+  Veg -> veg 304/309, imp 4/309, bare 1/309
+  Imp -> imp 370/391, veg 5/391, bare 16/391
+  Bare -> bare 89/108, imp 18/108, veg 1/108
+2023 (overall 756/802 = 94.3%)
+  Veg -> veg 299/309, imp 7/309, bare 3/309
+  Imp -> imp 374/391, veg 8/391, bare 9/391
+  Bare -> bare 83/102, imp 13/102, veg 6/102
+SET B (REPORT THIS, as a range across runs): harder training (adds shaded bare ground) - model of asset _v3b (final); two CV runs on identical data (run 1 / run 2)
+Training: 2013 = 314 / 393 / 108; 2023 = 314 / 393 / 115. OOB: 2013 0.0564; 2023 0.0669 (identical both runs)
+2013 (overall 769/815 = 94.4% / 758/815 = 93.0%)
+  Veg -> veg 310/314 / 307/314, imp 3/314 / 6/314, bare 1/314 / 1/314
+  Imp -> imp 372/393 / 366/393, veg 3/393 / 6/393, bare 18/393 / 21/393
+  Bare -> bare 87/108 / 85/108, imp 20/108 / 22/108, veg 1/108 / 1/108
+2023 (overall 767/822 = 93.3% / 762/822 = 92.7%)
+  Veg -> veg 302/314 / 301/314, imp 7/314 / 9/314, bare 5/314 / 4/314
+  Imp -> imp 377/393 / 374/393, veg 7/393 / 11/393, bare 9/393 / 8/393
+  Bare -> bare 88/115 / 87/115, imp 19/115 / 19/115, veg 8/115 / 9/115
+Notes: repeated CV on identical data varies ~1-6 points per cell (say so in the write-up). Shaded bare ground looks like asphalt; Set B's shade points visually reduced but did not remove false red there; pavement roughly stable (2023 imp->bare 8-9/393). CV on hand-picked points overstates map accuracy; independent accuracy = 325-point sample (EVAL).
+Trade-off to explain: 2013 imp->bare (~4-5%) can create false new impervious on stable bright pavement (precision); 2013 bare->imp (~17-20%) causes missed new pavement on sites bare in 2013 (recall). Accuracy stratum 2 measures the former.
+
+TRAINING DATA STATUS
+~108 bare13, ~115 bare23 (incl. shaded bare), 393 impervious, 314 pervious. Max ~3-5 points per class per site; skip ambiguous spots and edges (stay ~3 m inside patches because of the 5x5 m texture window); never delete a point just because the classifier gets it wrong (fix it if the label itself was wrong). A point bare in both years may go in both bare13 and bare23. Training tuning is finished - no more rounds before EVAL.
+
+LABELING / JUDGMENT RULES
+Label what is there in that year, not what it will become. Graded pad without slab = 0 (bare); slab/foundation = 1. Dirt roads = 0 (bare); compacted heavy-use gravel = 1. Forest -> bare dirt = 0 (bare). Mowed/dry hayfield = 0. Logging debris = class 2. Natural/spoil sand = bare. Edge points: judge exact center; misalignment = 0 "edge, misalignment"; real expansion = 1. Use U only when truly can't see.
+
+TARGETS
+Precision >= 80% (85%+ very good), recall >= 75% (80%+ very good), close together; errors not concentrated near wetlands.
+Fallback if v3b misses targets: combined impervious + bare ("new developed or cleared ground") for overlays; report constructed-only acreage separately.
+If EVAL false-red ids turn out to be shaded bare ground: possible rule = count new impervious only where 2023 brightness exceeds a cutoff (stricter shadow test for that layer).
+
+NEXT STEPS
+1. Move the 1 impervious point within 30 m of an accuracy point (still flagged Nov 9); back up training (training_points_backup_v5); set CHANGE_ASSET to _v3b; EXPORT.
+2. EVAL on v3b -> accuracy_v3.py with and without --bare; compare to v2. Watch stratum 2 false red; check whether 25, 30, 91 are no longer missed; inspect false-red ids in LABEL mode.
+3. In parallel: download FEMA NFHL (S_FLD_HAZ_AR) and SSURGO (hydgrpdcd) for Chatham, upload as assets; write overlay script and test on v2; NLCD cross-check.
+4. Write-up + presentation (target: draft by ~Dec 7, final by 3rd week Dec).
+
+KNOWN LIMITATIONS TO WRITE UP
+Leaf-on canopy hides pavement; shadows/different sun angles; bare ground in partial shade can look like asphalt (reduced, not removed, by added shade training points); April 2023 tiles and Oct 2023 brown grass (season mismatch); 1 m vs 0.6 m resolution; 1-3 m misalignment between years (edge slivers); hand-picked training and stable areas make CV optimistic, and CV itself varies run to run; gravel/dirt judgment calls; graded fill vs pavement; bright bare soil vs bright concrete confusion, esp. 2013 (cuts both ways); active construction counted as bare, so new impervious is a lower bound on development; bare layer includes clear-cuts/farm fields/sand; excluded disposal area and mine pit; tidal areas and shadow excluded from accuracy; NWI is dated; only two years compared; v3 scored on points whose v2 errors guided training.
