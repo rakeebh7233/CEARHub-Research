@@ -12,10 +12,13 @@ Usage (Windows example):
   python group_basins.py "C:/Users/you/Downloads/NHDPLUS_H_0306_HU4_GDB/NHDPLUS_H_0306_HU4_GDB.gdb" ^
          "C:/path/studyArea_west.shp" basins_canal_west.shp
 
-Outputs:
-  <out>.shp                 one polygon per basin, EPSG:26917
+Outputs (EPSG:26917):
+  <out>.shp                 LEVEL 1: one polygon per basin
                             fields: grp_id, name, drains_to, n_catch, acres, acres_in, pct_in
-  <out>_catchments.csv      catchment -> basin lookup (for checking)
+  <out>_sub.shp             LEVEL 2: big basins (>= --split-acres inside the study area) split
+                            into their major tributaries; small basins kept whole
+                            fields: sub_id, name, basin, n_catch, acres, acres_in, pct_in
+  <out>_catchments.csv      catchment -> basin / sub-basin lookup (for checking)
 """
 import argparse
 import collections
@@ -83,6 +86,9 @@ def main():
     ap.add_argument("--min-acres", type=float, default=500,
                     help="basins smaller than this (whole-basin acres) are folded into "
                          "'<trunk> - direct & minor' (default 500)")
+    ap.add_argument("--split-acres", type=float, default=3000,
+                    help="level-2 output: basins with at least this many acres inside the study "
+                         "area are split into their major tributaries (default 3000)")
     ap.add_argument("--trunk-km2", type=float, default=1000,
                     help="any path draining more than this many km2 counts as a trunk river "
                          "(default 1000)")
@@ -187,7 +193,7 @@ def main():
     catch["grp"] = catch["LevelPathI"].apply(grp_key)
     catch["acres_c"] = catch.geometry.area / SQM_PER_ACRE
 
-    # ---- fold small groups into "<trunk> - direct & minor" ----
+    # ---- level 1: fold small groups into "<trunk> - direct & minor" ----
     grp_acres = catch.groupby("grp")["acres_c"].sum()
 
     def label(grp):
@@ -204,10 +210,76 @@ def main():
     labels = {g: label(g) for g in grp_acres.index}
     catch["name"] = catch["grp"].map(lambda g: labels[g][0])
     catch["drains_to"] = catch["grp"].map(lambda g: labels[g][1])
+    merged = catch["name"].str.endswith("direct & minor") | (catch["grp"] == "nonet")
+    catch["bname"] = unique_names(catch["name"], catch["grp"], merged)
 
-    # Two separate tributaries can share a name; keep them apart by adding a suffix
-    key = catch["name"] + "|" + catch["grp"].astype(str)
-    key = key.where(~catch["name"].str.endswith("direct & minor"), catch["name"])
+    basins = summarize(catch, "bname", study_geom, ["drains_to"], "grp_id")
+    basins = basins[["grp_id", "name", "drains_to", "n_catch", "acres", "acres_in", "pct_in", "geometry"]]
+
+    # ---- level 2: split big basins into their major tributaries ----
+    big_rows = (basins["acres_in"] >= args.split_acres) & ~basins["name"].str.contains("direct & minor") \
+        & (basins["name"] != "No mapped stream")
+    big = set(basins.loc[big_rows, "name"])
+
+    def sub_for(lp, grp):
+        """Path that joins the basin's main path (the main path itself = mainstem)."""
+        if pd.isna(lp) or grp == "nonet":
+            return None
+        cur = int(lp)
+        for _ in range(10000):
+            if cur == grp:
+                return grp
+            dn = dn_of.get(cur)
+            if dn is None or dn == grp:
+                return cur
+            cur = dn
+        return cur
+
+    is_big = catch["bname"].isin(big)
+    catch["sub"] = None
+    catch.loc[is_big, "sub"] = [sub_for(lp, g) for lp, g in
+                                zip(catch.loc[is_big, "LevelPathI"], catch.loc[is_big, "grp"])]
+    sub_acres = catch[is_big].groupby(["bname", "sub"])["acres_c"].sum()
+
+    def sublabel(bname, grp, sub):
+        if bname not in big:
+            return bname
+        if sub is None or sub == grp or sub_acres[(bname, sub)] < args.min_acres:
+            return f"{bname} - mainstem & minor"
+        return name_of.get(sub) or f"Unnamed tributary of {bname}"
+
+    catch["sname"] = [sublabel(b, g, s) for b, g, s in zip(catch["bname"], catch["grp"], catch["sub"])]
+    sub_merged = ~is_big | catch["sname"].str.endswith("mainstem & minor")
+    catch["sname"] = unique_names(catch["sname"], catch["sub"].astype(str), sub_merged)
+    catch["basin"] = catch["bname"]
+
+    subs = summarize(catch, "sname", study_geom, ["basin"], "sub_id")
+    subs = subs[["sub_id", "name", "basin", "n_catch", "acres", "acres_in", "pct_in", "geometry"]]
+
+    # ---- write ----
+    base = os.path.splitext(args.out)[0]
+    basins.to_file(args.out)
+    subs.to_file(base + "_sub.shp")
+    look = pd.DataFrame(catch[["NHDPlusID", "LevelPathI", "bname", "sname"]])
+    look = look.merge(pd.DataFrame(basins[["grp_id", "name"]]).rename(columns={"name": "bname"}), on="bname")
+    look = look.merge(pd.DataFrame(subs[["sub_id", "name"]]).rename(columns={"name": "sname"}), on="sname")
+    look.rename(columns={"bname": "basin", "sname": "subbasin"})[
+        ["NHDPlusID", "LevelPathI", "grp_id", "basin", "sub_id", "subbasin"]].to_csv(
+        base + "_catchments.csv", index=False)
+
+    pd.set_option("display.width", 170, "display.max_rows", 300)
+    print(f"\nLEVEL 1: {len(basins)} basins written to {args.out}  (from {len(catch)} catchments)")
+    print(basins.drop(columns="geometry").to_string(index=False))
+    print(f"\nLEVEL 2: {len(subs)} sub-basins written to {base}_sub.shp "
+          f"(basins with >= {args.split_acres:g} acres in the study area split into major tributaries)")
+    print(subs.drop(columns="geometry").to_string(index=False))
+
+
+def unique_names(names, ids, merged):
+    """Give separate units that share a name a (1), (2) suffix. Rows flagged `merged`
+    already name a single unit and are left as is."""
+    key = names + "|" + ids.astype(str)
+    key = key.where(~merged, names)
     seen = collections.defaultdict(list)
     for k in key.unique():
         seen[k.split("|")[0]].append(k)
@@ -215,30 +287,22 @@ def main():
     for nm, ks in seen.items():
         for i, k in enumerate(sorted(ks)):
             rename[k] = nm if len(ks) == 1 else f"{nm} ({i + 1})"
-    catch["bname"] = key.map(rename)
+    return key.map(rename)
 
-    basins = catch.dissolve(by="bname", aggfunc={"NHDPlusID": "count", "drains_to": "first"})
-    basins = basins.rename(columns={"NHDPlusID": "n_catch"}).reset_index()
-    basins["geometry"] = basins.geometry.apply(polygonal)
-    basins["acres"] = basins.geometry.area / SQM_PER_ACRE
-    basins["acres_in"] = basins.geometry.intersection(study_geom).area / SQM_PER_ACRE
-    basins["pct_in"] = 100 * basins["acres_in"] / basins["acres"]
-    basins = basins.sort_values("acres_in", ascending=False).reset_index(drop=True)
-    basins["grp_id"] = range(1, len(basins) + 1)
-    basins = basins.rename(columns={"bname": "name"})
-    basins = basins[["grp_id", "name", "drains_to", "n_catch", "acres", "acres_in", "pct_in", "geometry"]]
+
+def summarize(catch, by, study_geom, first_cols, id_col):
+    agg = {"NHDPlusID": "count", **{c: "first" for c in first_cols}}
+    out = catch.dissolve(by=by, aggfunc=agg).rename(columns={"NHDPlusID": "n_catch"}).reset_index()
+    out = out.rename(columns={by: "name"})
+    out["geometry"] = out.geometry.apply(polygonal)
+    out["acres"] = out.geometry.area / SQM_PER_ACRE
+    out["acres_in"] = out.geometry.intersection(study_geom).area / SQM_PER_ACRE
+    out["pct_in"] = 100 * out["acres_in"] / out["acres"]
+    out = out.sort_values("acres_in", ascending=False).reset_index(drop=True)
+    out[id_col] = range(1, len(out) + 1)
     for c in ["acres", "acres_in", "pct_in"]:
-        basins[c] = basins[c].round(1)
-
-    basins.to_file(args.out)
-    look = pd.DataFrame(catch[["NHDPlusID", "LevelPathI", "bname"]]).merge(
-        pd.DataFrame(basins[["grp_id", "name"]]), left_on="bname", right_on="name")
-    look[["NHDPlusID", "LevelPathI", "grp_id", "name"]].to_csv(
-        os.path.splitext(args.out)[0] + "_catchments.csv", index=False)
-
-    pd.set_option("display.width", 160, "display.max_rows", 200)
-    print(f"\n{len(basins)} basins written to {args.out}  (from {len(catch)} catchments)")
-    print(basins.drop(columns="geometry").to_string(index=False))
+        out[c] = out[c].round(1)
+    return out
 
 
 if __name__ == "__main__":
